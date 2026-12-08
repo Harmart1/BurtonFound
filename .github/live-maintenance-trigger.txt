@@ -17,3 +17,5 @@ Release an original immediately when its own unpaid Stripe checkout is cancelled
 Retry cancellation release after correcting the synthetic carrier session ID to a realistic Stripe shape; all production checks remain required.
 
 Add an accessible floating Top button to storefront and generated collection pages, with mobile and desktop tests and reduced-motion support. Preserve all approved live commercial settings and inventory.
+
+December 8: deploy improved payment-confirmation recovery and live owner operations checklist. Preserve Canada-only checkout, approved stock and prices; require all existing maintenance tests and rollback guards. No Strategic Freedom changes.
