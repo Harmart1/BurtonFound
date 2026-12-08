@@ -35,7 +35,9 @@ def check(origin,path,marker,budget):
             data=body.read_bytes()
             valid=status==200 and ((marker in data) if marker else (data[:4]==b"RIFF" and data[8:12]==b"WEBP"))
             if path=="/api/health" and valid:
-                obj=json.loads(data);valid=obj.get("service")=="Burton & Found" and obj.get("checkout")=="preview_only"
+                obj=json.loads(data)
+                # Both monitored origins are production. Never accept a preview or test checkout here.
+                valid=(obj.get("service")=="Burton & Found" and obj.get("checkout")=="live_mode" and obj.get("currency")=="CAD" and obj.get("shippingCountries")==["CA"])
             if path=="/api/catalog" and valid:
                 obj=json.loads(data);valid=obj.get("configured") is True and isinstance(obj.get("items"),list) and len(obj["items"])>0
             notes=[]
