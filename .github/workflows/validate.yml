@@ -12,7 +12,7 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -26,3 +26,21 @@ jobs:
         run: npm run check:deploy
       - name: Run automated tests
         run: npm test
+
+      - name: Audit full catalogue and local site assets
+        run: npm run audit:site
+      - name: Run isolated desktop and mobile customer QA
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/bf-browser" --ignore-scripts --no-fund --no-audit --save-exact playwright-core@1.56.1
+          chrome="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
+          test -n "$chrome" || { echo "Browser unavailable"; exit 1; }
+          BF_BROWSER_MODULE="$RUNNER_TEMP/bf-browser/node_modules/playwright-core" BF_CHROME_PATH="$chrome" node scripts/browser-customer-qa.mjs
+      - name: Retain catalogue audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-site-quality-audit
+          path: marketing-output/full-site-quality-audit.md
+          if-no-files-found: warn
+          retention-days: 14
