@@ -9,7 +9,7 @@ const read=p=>readFileSync(at(p),'utf8');
 test('root index is the real visitor homepage, with prominent accurate collection choices',()=>{
  const html=read('public/index.html');
  assert.ok(html.includes('<section aria-labelledby="marketTitle" class="market-hero collection-lead" id="top">'));
- assert.ok(html.includes('<h1 id="marketTitle">Find history'));
+ assert.ok(html.includes('<h1 id="marketTitle">Find something'));
  assert.ok(html.includes('href="#shop">Browse the collection <span'));
  assert.ok(!html.includes('Browse 22 catalogue listings'),'homepage primary CTA must never show outdated item counts');
  assert.ok(!html.includes('Browse 104 catalogue listings'),'primary CTA has no catalogue number');

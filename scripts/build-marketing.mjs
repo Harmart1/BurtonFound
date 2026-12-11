@@ -240,7 +240,7 @@ if(indexable){
   let html=readFileSync(file,'utf8');
   html=html.replace(/<meta\b(?=[^>]*\bname="robots")[^>]*>/i,'<meta name="robots" content="index,follow,max-image-preview:large">');
   if(name==='vintage-cars.html'&&!/rel="canonical"/.test(html))html=html.replace('</head>','<link rel="canonical" href="'+base+'/vintage-cars"></head>');
-  if(name==='index.html')html=html.replace('Shop the Coca-Cola vintage advertising collection and Old Hollywood ephemera at Burton &amp; Found in Sault Ste. Marie, Ontario. Actual-item photos, CAD prices and condition details. Books and collectibles coming soon.','Shop vintage Coca-Cola ads, Old Hollywood paper and classic automobile advertising. Canadian checkout, real item photographs and curated collector sets.');
+  // Preserve broad shop-wide metadata from source; individual collection pages keep their own SEO.
   writeFileSync(file,html);
  }
 }
