@@ -19,3 +19,5 @@ Retry cancellation release after correcting the synthetic carrier session ID to 
 Add an accessible floating Top button to storefront and generated collection pages, with mobile and desktop tests and reduced-motion support. Preserve all approved live commercial settings and inventory.
 
 December 8: deploy improved payment-confirmation recovery and live owner operations checklist. Preserve Canada-only checkout, approved stock and prices; require all existing maintenance tests and rollback guards. No Strategic Freedom changes.
+
+December 11: publish broader shop-wide headline, brand positioning and search/social metadata. Preserve collection navigation and all existing live commerce settings.
