@@ -56,7 +56,7 @@
       for(const unit of p.catalogIds||[id]){if(chosen.has(unit))return true;chosen.add(unit);}
     }return false;
   };
-  const isCheckoutReady=()=>checkoutReady&&bag.length&&!bagNeedsVerification()&&!bagHasOverlappingUnits()&&bag.every(id=>!bySku.get(id)?.cmsOnly&&bySku.get(id)?.stockState!=='unavailable');
+  const isCheckoutReady=()=>checkoutReady&&bag.length&&!bagNeedsVerification()&&!bagHasOverlappingUnits()&&bag.every(id=>!bySku.get(id)?.cmsOnly&&bySku.get(id)?.stockState==='available');
   let stockRefreshSequence=0,stockRefreshing=false;
   async function loadLiveStatus(){
     const sequence=++stockRefreshSequence;
@@ -72,9 +72,9 @@
       const res=await fetch('/api/catalog',{cache:'no-store'});
       if(sequence!==stockRefreshSequence)return;
       if(res.ok){const v=await res.json();if(sequence!==stockRefreshSequence)return;if(v.configured===true&&Array.isArray(v.items)&&window.BURTON_DISCOVERY?.stockMap(v)){
-        window.BURTON_DISCOVERY_VIEW?.setStock(v);inventoryConnected=true;liveApprovedSkus=new Set(v.items.filter(row=>row.checkout_eligible===true).map(row=>row.sku));for(const row of v.items){const p=bySku.get(row.sku);if(!p||p.cmsOnly||(baseNeedsVerification(p)&&!autoApproved(p)))continue;
-          if(Number.isInteger(row.price_cents))p.price=row.price_cents/100;
-          p.stockState=row.available?'available':'unavailable';
+        window.BURTON_DISCOVERY_VIEW?.setStock(v);inventoryConnected=true;for(const p of items){if(!p.cmsOnly)p.stockState='unavailable';}liveApprovedSkus=new Set(v.items.filter(row=>row.checkout_eligible===true).map(row=>row.sku));for(const row of v.items){const p=bySku.get(row.sku);if(!p||p.cmsOnly)continue;
+          if(Number.isInteger(row.price_cents)&&row.price_cents>0)p.price=row.price_cents/100;
+          p.stockState=row.available&&Number.isInteger(row.price_cents)&&row.price_cents>0?'available':'unavailable';
         }
       }}
       if(!inventoryConnected)checkoutReady=false;
