@@ -7,10 +7,10 @@ let rows=[],seq=0,owner=null;
 const money=c=>new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(c/100);
 const current=()=>owner&&owner.id===A.user()?.id&&owner.version===A.sessionVersion()&&A.recoveryState()==='none'&&!$('dashboard').hidden;
 function reset(){seq++;rows=[];owner=null;root.replaceChildren();$('catalogOverviewStatus').textContent='Load current catalogue prices.';$('catalogOverviewLoad').disabled=false;}
+function filteredRows(){const q=$('catalogOverviewSearch').value.trim().toLowerCase(),f=$('catalogOverviewFilter').value;return rows.filter(r=>(f==='all'||(f==='available')===r.available)&&(!q||(r.sku+' '+r.title+' '+r.collection).toLowerCase().includes(q)));}
 function render(){
  root.replaceChildren();if(!current())return;
- const q=$('catalogOverviewSearch').value.trim().toLowerCase(),f=$('catalogOverviewFilter').value;
- const filtered=rows.filter(r=>(f==='all'||(f==='available')===r.available)&&(!q||(r.sku+' '+r.title+' '+r.collection).toLowerCase().includes(q)));
+ const filtered=filteredRows();
  $('catalogOverviewStatus').textContent=filtered.length+' of '+rows.length+' listings · '+rows.filter(r=>r.available).length+' available · prices in CAD';
  for(const r of filtered){const tr=document.createElement('tr');for(const v of [r.sku,r.title,r.collection,money(r.price_cents),r.available?'Available':'Unavailable']){const td=document.createElement('td');td.textContent=v;tr.append(td);}root.append(tr);}
 }
@@ -27,6 +27,12 @@ $('catalogOverviewLoad').addEventListener('click',async()=>{
  const metadata=new Map((window.BURTON_DATA?.inventory||[]).map(p=>[p.sku,p]));
  rows=data.items.map(r=>{if(typeof r.sku!=='string'||!Number.isSafeInteger(r.price_cents)||r.price_cents<=0||typeof r.available!=='boolean')throw Error('Invalid catalogue response.');const p=metadata.get(r.sku);return {...r,title:p?.title||r.sku,collection:p?.collection||'Unclassified'};});render();
  }catch(e){if(n===seq){rows=[];root.replaceChildren();$('catalogOverviewStatus').textContent=e.message;}}finally{if(n===seq)$('catalogOverviewLoad').disabled=false;}
+});
+$('catalogOverviewExport')?.addEventListener('click',()=>{
+ if(!current()||!rows.length)return;
+ const cell=v=>{let s=String(v??'');if(/^[\s]*[=+@-]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
+ const csv=[['SKU','Title','Collection','Price CAD','Available'],...filteredRows().map(r=>[r.sku,r.title,r.collection,(r.price_cents/100).toFixed(2),r.available?'Yes':'No'])].map(r=>r.map(cell).join(',')).join('\r\n');
+ const url=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='burton-found-catalogue-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
 document.addEventListener('bf:auth-change',reset);document.addEventListener('bf:recovery-state',reset);
 })();
