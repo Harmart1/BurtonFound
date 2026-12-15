@@ -11,12 +11,12 @@ function candidates(products,snapshot,limit=8){
  }
  for(const p of products){if(!validSku(p?.sku)||seen.has(p.sku))throw Error('Invalid catalogue; review stopped.');seen.add(p.sku);}
  const sorted=products.slice().sort((a,b)=>a.sku.localeCompare(b.sku));
- for(const collection of ['coca-cola','hollywood']){
+ for(const collection of ['coca-cola','hollywood','automobiles']){
   let n=0;
   for(const p of sorted){
    if(n>=limit)break;
    const r=db.get(p.sku),ids=p.catalogIds;
-   if(p.collection!==collection||p.type!=='original'||p.cmsOnly||p.requiresVerification===true||p.availableForCheckout===false||['unavailable','verification_required'].includes(p.stockState)||!Number.isFinite(p.price)||r?.available!==true||r.price_cents!==Math.round(p.price*100)||!Array.isArray(ids)||ids.length!==1||typeof ids[0]!=='string'||!ids[0]||units.has(ids[0]))continue;
+   if(p.collection!==collection||p.type!=='original'||p.cmsOnly||p.requiresVerification===true||p.availableForCheckout===false||['unavailable','verification_required'].includes(p.stockState)||r?.available!==true||!Array.isArray(ids)||ids.length!==1||typeof ids[0]!=='string'||!ids[0]||units.has(ids[0]))continue;
    units.add(ids[0]);n++;
    out.push({sku:p.sku,title:String(p.title||p.sku),collection,unit:ids[0],price_cents:r.price_cents,image:typeof p.image==='string'&&/^\/?assets\/[A-Za-z0-9_./-]+$/.test(p.image)&&!p.image.includes('..')?'/'+p.image.replace(/^\//,''):null});
   }
