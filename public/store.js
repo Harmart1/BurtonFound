@@ -48,7 +48,7 @@
   }
   const baseNeedsVerification=p=>p?.requiresVerification===true||p?.availableForCheckout===false;
   const autoApproved=p=>p?.collection==='automobiles'&&checkoutMode==='live_mode'&&liveApprovedSkus.has(p.sku);
-  const needsVerification=p=>!autoApproved(p)&&(baseNeedsVerification(p)||(checkoutMode==='live_mode'&&!liveApprovedSkus.has(p?.sku)));
+  const needsVerification=p=>(baseNeedsVerification(p)&&!autoApproved(p))||(checkoutMode==='live_mode'&&!liveApprovedSkus.has(p?.sku));
   const bagNeedsVerification=()=>bag.some(id=>needsVerification(bySku.get(id)));
   const bagHasOverlappingUnits=()=>{
     const chosen=new Set();
