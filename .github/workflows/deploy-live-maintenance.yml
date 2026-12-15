@@ -227,4 +227,4 @@ jobs:
         with:
           apiToken: ${{ env.CF_VERIFIED_API_TOKEN }}
           accountId: ${{ env.CF_RESOLVED_ACCOUNT_ID }}
-          command: rollback ${{ env.BF_PREVIOUS_LIVE_VERSION }}
+          command: rollback ${{ env.BF_PREVIOUS_LIVE_VERSION }} --yes

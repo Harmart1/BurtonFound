@@ -12,7 +12,7 @@ export function feedRows(candidates,stock,approved,shipping){
   rows.set(r.sku,r);
  }
  if([...approved].some(s=>!rows.has(s)))throw Error('Incomplete approved stock snapshot');
- return candidates.filter(p=>approved.has(p.sku)&&rows.get(p.sku)?.price_cents===p.price_cents).map(p=>{
+ return candidates.filter(p=>approved.has(p.sku)&&rows.has(p.sku)).map(p=>{
   if(!/^https:\/\/burtonandfound\.ca\/products\/[a-z0-9-]+$/.test(p.link)||!/^https:\/\/burtonandfound\.ca\/assets\/images\//.test(p.image)||p.condition!=='used'||!p.title||!p.description)throw Error('Invalid candidate metadata');
   const r=rows.get(p.sku);
   return '<item>'+tag('id',p.sku)+tag('title',p.title)+tag('description',p.description)+tag('link',p.link)+tag('image_link',p.image)+tag('price',money(r.price_cents))+tag('availability',r.available?'in_stock':'out_of_stock')+tag('condition','used')+tag('identifier_exists','no')+'<g:shipping>'+tag('country','CA')+tag('service','Standard tracked shipping')+tag('price',money(shipping))+'</g:shipping></item>';
