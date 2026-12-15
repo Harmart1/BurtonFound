@@ -21,8 +21,18 @@ export function eligible(products,snapshot){
  }
  if(!out.length){
   const candidateCount=products.filter(p=>['coca-cola','hollywood'].includes(p.collection)&&!p.cmsOnly&&p.requiresVerification!==true&&p.availableForCheckout!==false&&!['unavailable','verification_required'].includes(p.stockState)).length;
+  const candidates=products.filter(p=>['coca-cola','hollywood'].includes(p.collection)&&!p.cmsOnly&&p.requiresVerification!==true&&p.availableForCheckout!==false&&!['unavailable','verification_required'].includes(p.stockState));
+  let missingRows=0,unavailable=0,priceMismatch=0,unitMappingMissing=0;
+  const mismatchSamples=[];
+  for(const p of candidates){
+   const r=rows.get(p.sku);
+   if(!r){missingRows++;if(mismatchSamples.length<5)mismatchSamples.push({sku:p.sku,reason:'missing-stock-row'});continue;}
+   if(r.available!==true){unavailable++;if(mismatchSamples.length<5)mismatchSamples.push({sku:p.sku,reason:'unavailable'});continue;}
+   if(r.price_cents!==Math.round(p.price*100)){priceMismatch++;if(mismatchSamples.length<5)mismatchSamples.push({sku:p.sku,reason:'price-mismatch',catalog:p.price*100,stock:r.price_cents});continue;}
+   if(!Array.isArray(p.catalogIds)||!p.catalogIds.length||p.catalogIds.some(x=>typeof x!=='string'||!x.trim())||new Set(p.catalogIds).size!==p.catalogIds.length){unitMappingMissing++;if(mismatchSamples.length<5)mismatchSamples.push({sku:p.sku,reason:'unit-mapping'});continue;}
+  }
   const stockSummary=snapshot.items.slice(0,5).map(x=>({sku:x.sku,available:x.available,price_cents:x.price_cents}));
-  throw Error(`No eligible listings (candidate products=${candidateCount}, stock records=${snapshot.items.length}, stock sample=${JSON.stringify(stockSummary)})`);
+  throw Error(`No eligible listings (candidate products=${candidateCount}, stock records=${snapshot.items.length}, missing=${missingRows}, unavailable=${unavailable}, price mismatch=${priceMismatch}, unit mapping=${unitMappingMissing}, samples=${JSON.stringify(mismatchSamples)}, stock sample=${JSON.stringify(stockSummary)})`);
  }
  return out.sort((a,b)=>a.sku.localeCompare(b.sku));
 }
