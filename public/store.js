@@ -58,6 +58,7 @@
   };
   const isCheckoutReady=()=>checkoutReady&&bag.length&&!bagNeedsVerification()&&!bagHasOverlappingUnits()&&bag.every(id=>!bySku.get(id)?.cmsOnly&&bySku.get(id)?.stockState==='available');
   let stockRefreshSequence=0,stockRefreshing=false;
+  const refreshWhenIdle=()=>{if(!document.hidden&&!stockRefreshing&&!checkoutInFlight&&!cancelInFlight&&!validPending(pendingCheckout)&&!$('cartDrawer')?.classList.contains('open')&&!$('productDialog')?.open)void loadLiveStatus();};
   async function loadLiveStatus(){
     const sequence=++stockRefreshSequence;
     stockRefreshing=true;
@@ -364,7 +365,9 @@
     const returnedFromCheckout=()=>new URLSearchParams(location.search).get('checkout')==='cancelled'||performance.getEntriesByType?.('navigation')?.[0]?.type==='back_forward';
     if(returnedFromCheckout()&&validPending(pendingCheckout))void cancelPending();
     window.addEventListener('pageshow',e=>{if(e.persisted&&validPending(pendingCheckout))void cancelPending();else if(e.persisted)void loadLiveStatus();});
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!cancelInFlight)void loadLiveStatus()});
+    document.addEventListener('visibilitychange',refreshWhenIdle);
+    window.addEventListener('online',refreshWhenIdle);
+    window.setInterval(refreshWhenIdle,60000);
     $('saveBagButton').addEventListener('click',async()=>{if(!bag.length){toast('First add a vintage find to your bag.');return;}const title=prompt('Name this saved bag:', 'My vintage favourites');if(title===null)return;try{await window.BURTON_ACCOUNT?.saveNamedBag(title,bag);toast(window.BURTON_ACCOUNT?.user()?.id?'Bag saved to your collector account.':'Saved to this browser only. Create an account to sync it.');}catch(e){toast('Could not save bag: '+e.message);}});
     $('productClose').addEventListener('click',()=>$('productDialog').close());
     $('zoomClose').addEventListener('click',()=>$('zoomDialog').close());
