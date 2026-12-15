@@ -19,7 +19,11 @@ export function eligible(products,snapshot){
   if(r?.available!==true||r.price_cents!==Math.round(p.price*100)||!Array.isArray(p.catalogIds)||!p.catalogIds.length||p.catalogIds.some(x=>typeof x!=='string'||!x.trim())||new Set(p.catalogIds).size!==p.catalogIds.length)continue;
   out.push({sku:p.sku,price_cents:r.price_cents,physical_units:[...p.catalogIds]});
  }
- if(!out.length)throw Error('No eligible listings');
+ if(!out.length){
+  const candidateCount=products.filter(p=>['coca-cola','hollywood'].includes(p.collection)&&!p.cmsOnly&&p.requiresVerification!==true&&p.availableForCheckout!==false&&!['unavailable','verification_required'].includes(p.stockState)).length;
+  const stockSummary=snapshot.items.slice(0,5).map(x=>({sku:x.sku,available:x.available,price_cents:x.price_cents}));
+  throw Error(`No eligible listings (candidate products=${candidateCount}, stock records=${snapshot.items.length}, stock sample=${JSON.stringify(stockSummary)})`);
+ }
  return out.sort((a,b)=>a.sku.localeCompare(b.sku));
 }
 async function main(){
