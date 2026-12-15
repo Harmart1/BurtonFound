@@ -12,9 +12,10 @@ const snapshot={configured:true,items:[{sku:p.sku,price_cents:3995,available:tru
 test('only matched available original listings with unique units become candidates',()=>{
  assert.equal(S.candidates([p,other],snapshot).length,1);
  assert.equal(S.candidates([{...p,requiresVerification:true}],snapshot).length,0);
- assert.equal(S.candidates([{...p,price:40}],snapshot).length,0);
+ assert.equal(S.candidates([{...p,price:40}],snapshot)[0].price_cents,3995);
  assert.equal(S.candidates([{...p,type:'bundle'}],snapshot).length,0);
- assert.equal(S.candidates([{...p,collection:'automobiles'}],snapshot).length,0);
+ assert.equal(S.candidates([{...p,collection:'automobiles'}],snapshot).length,1);
+ assert.equal(S.candidates([{...p,collection:'automobiles',requiresVerification:true}],snapshot).length,0);
  assert.throws(()=>S.candidates([p],{configured:false}));
  assert.throws(()=>S.candidates([p],{configured:true,items:[snapshot.items[0],snapshot.items[0]]}));
  assert.equal(S.candidates([{...p,image:'https://untrusted.invalid/img'}],snapshot)[0].image,null);
