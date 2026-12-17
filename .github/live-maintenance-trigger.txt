@@ -21,3 +21,5 @@ Add an accessible floating Top button to storefront and generated collection pag
 December 8: deploy improved payment-confirmation recovery and live owner operations checklist. Preserve Canada-only checkout, approved stock and prices; require all existing maintenance tests and rollback guards. No Strategic Freedom changes.
 
 December 11: publish broader shop-wide headline, brand positioning and search/social metadata. Preserve collection navigation and all existing live commerce settings.
+
+December 17: remove misleading homepage checkout-unavailable startup banner; retain genuine test-mode safety notice and shopping-bag payment availability and errors. Preserve existing live commerce settings, prices, inventory, accounts, and Stripe credentials. Verify desktop and mobile with delayed and unavailable endpoints; use existing maintenance postflight and rollback.

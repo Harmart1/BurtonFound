@@ -5,7 +5,6 @@ window.BURTON_CONFIG = {
   previewPublicUrl: "",
   supabaseUrl: "",             // Fill in your Supabase project HTTPS URL
   supabasePublishableKey: "",  // Safe public key, never the secret/service key
-  showPreviewNotice: true,
   storeNotice: "Original pieces of the past, carefully presented",
   currency: "CAD"
 };

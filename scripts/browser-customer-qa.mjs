@@ -192,6 +192,28 @@ try{
      assert.match(await panel.locator('[role="status"]').textContent(),/Enter all four costs/);
 
    });
+   for(const checkoutPage of ['/', '/storefront.html']) await test(size+' no startup checkout banner on '+checkoutPage,viewport,async page=>{
+     let releaseHealth,healthStarted;
+     const gate=new Promise(resolve=>{releaseHealth=resolve;});
+     const started=new Promise(resolve=>{healthStarted=resolve;});
+     await page.route('**/api/health',async route=>{healthStarted();await gate;return route.fulfill({status:503,json:{error:'Fixture temporarily unavailable'}});});
+     await page.addInitScript(()=>localStorage.setItem('bf_guest_active_bag_v2','["CC-010"]'));
+     await page.goto(origin+checkoutPage,{waitUntil:'domcontentloaded'});
+     await started;
+     try{
+       assert(await page.locator('#setupNotice').isHidden(),'Homepage must not flash a checkout warning while health is pending');
+       assert.match(await page.locator('#checkoutHelp').textContent(),/Checking current stock/);
+     }finally{releaseHealth();}
+     await page.waitForFunction(()=>document.querySelector('#checkoutHelp')?.textContent.includes('Online payment is not yet available'));
+     assert(await page.locator('#setupNotice').isHidden(),'Offline state must not show a homepage checkout warning');
+     await page.locator('#cartOpen').click();await visible(page,'#cartDrawer');
+     assert.match(await page.locator('#checkoutHelp').textContent(),/Online payment is not yet available/);
+     assert.match(await page.locator('#checkoutButton').textContent(),/Prepare purchase enquiry/);
+     await page.unroute('**/api/health');
+     await page.route('**/api/health',route=>route.fulfill({json:{checkout:'test_mode'}}));
+     await page.reload();await visible(page,'#setupNotice');
+     assert.match(await page.locator('#setupNotice').textContent(),/STRIPE TEST MODE/);
+   });
    for(const checkoutPage of ['/', '/storefront.html']) await test(size+' Stripe checkout on '+checkoutPage,viewport,async page=>{
      await page.route('**/api/health',route=>route.fulfill({json:{service:'Burton & Found',checkout:'live_mode',currency:'CAD',shippingCountries:['CA'],shippingMode:'flat_rate',flatRates:[{country:'CA',standard:1995,express:3495,label:'Canada'}]}}));
      let reserved=false,cancelCalls=0,calls=0;
@@ -203,6 +225,7 @@ try{
      await page.route('https://checkout.stripe.com/**',route=>route.fulfill({contentType:'text/html',body:'<title>Isolated hosted checkout fixture</title>'}));
      await page.addInitScript(()=>localStorage.setItem('bf_guest_active_bag_v2','["CC-010"]'));
      await page.goto(origin+checkoutPage+'#shop');await ready(page);
+     assert(await page.locator('#setupNotice').isHidden(),'Live checkout homepage must not show a warning');
      await page.locator('#cartOpen').click();await visible(page,'#cartDrawer');await visible(page,'#livePurchaseTerms');
      await page.locator('#checkoutButton').click();
      assert.equal(calls,0);assert.match(await page.locator('#checkoutHelp').textContent(),/confirm the purchase terms/);

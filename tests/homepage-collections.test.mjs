@@ -70,5 +70,7 @@ test('homepage links open correct shop collections without changing payments, pr
  const base=JSON.parse(read('public/products.js').split('window.BURTON_DATA = ')[1].trim().replace(/;$/,''));
  assert.equal(base.inventory.length,22);
  const main=read('public/index.html');
- assert.ok(main.includes('Card checkout is currently unavailable'));
+ assert.ok(main.includes('<div class="setup-note" hidden="" id="setupNotice"></div>'));
+ assert.ok(!main.includes('Card checkout is currently unavailable'));
+ assert.ok(!storefront.includes('Card checkout is currently unavailable'));
 });
