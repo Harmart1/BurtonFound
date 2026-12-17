@@ -261,6 +261,60 @@ try{
        await hidden(page,'#bfBackToTop');
      }
    });
+   await test(size+' share-link pricing, independent editorial loading and flexible catalogue search',viewport,async page=>{
+     let releaseCatalog,releaseEditorial,editorialStarted;
+     const catalogGate=new Promise(resolve=>{releaseCatalog=resolve;});
+     const editorialGate=new Promise(resolve=>{releaseEditorial=resolve;});
+     const editorialRequested=new Promise(resolve=>{editorialStarted=resolve;});
+     await page.route('**/api/health',route=>route.fulfill({json:{checkout:'live_mode',currency:'CAD',shippingCountries:['CA'],shippingMode:'flat_rate',flatRates:[{country:'CA',standard:1995}]}}));
+     await page.route('**/api/catalog',async route=>{await catalogGate;return route.fulfill({json:{configured:true,items:[{sku:'CC-010',price_cents:3196,available:true,checkout_eligible:true}]}});});
+     await page.route('**/api/cms/published',async route=>{editorialStarted();await editorialGate;return route.fulfill({json:{entries:[]}});});
+     try{
+       await page.goto(origin+'/?item=CC-010#shop',{waitUntil:'domcontentloaded'});
+       await visible(page,'#productDialog');
+       assert.match(await page.locator('#detailPrice').textContent(),/Checking live price/);
+       assert.match(await page.locator('#detailAvailability').textContent(),/Checking current stock/);
+       assert.match(await page.locator('#productGrid [data-sku="CC-010"] .product-price').textContent(),/Checking price/);
+       releaseCatalog();
+       await editorialRequested;
+       await page.waitForFunction(()=>document.querySelector('#detailPrice')?.textContent.includes('31.96'));
+       assert.match(await page.locator('#detailAvailability').textContent(),/In stock/);
+       assert.match(await page.locator('#checkoutButton').textContent(),/Secure checkout with Stripe/);
+       // The modal is updated in place and the storefront never flashes an unavailable-checkout banner.
+       assert(await page.locator('#productDialog').isVisible());
+       assert(await page.locator('#setupNotice').isHidden());
+     }finally{releaseCatalog();releaseEditorial();}
+     await ready(page);
+     await page.locator('#productClose').click();
+     const search=page.locator('#catalogSearch'),card=page.locator('#productGrid [data-sku="CC-010"]');
+     await search.fill('CHARLIE 1950');
+     await visible(page,'#productGrid [data-sku="CC-010"]');
+     await search.fill('1950s coca-cola');
+     await visible(page,'#productGrid [data-sku="CC-010"]');
+     await search.fill('cc 010');
+     await visible(page,'#productGrid [data-sku="CC-010"]');
+     const count=await page.locator('#productGrid .product-card').count();
+     assert.equal(Number(await page.locator('.tab[data-filter="all"] span').textContent()),count);
+     // A live background refresh should retain focus on the same product control.
+     await card.locator('[data-view]').focus();
+     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+     await page.waitForFunction(()=>!document.querySelector('#checkoutHelp')?.textContent.includes('Checking current stock'));
+     assert.equal(await page.evaluate(()=>document.activeElement?.dataset.view),'CC-010');
+     await search.fill('no possible catalogue match xyz');
+     await visible(page,'#noResults');
+     assert.equal(await page.locator('.tab[data-filter="all"] span').textContent(),'0');
+     await page.locator('#clearSearch').click();
+     assert.equal(await search.inputValue(),'');
+     assert.equal(await page.evaluate(()=>document.activeElement?.id),'catalogSearch');
+     // Optional analytics failure cannot stop a guest from adding a find to their local bag.
+     await page.evaluate(()=>{window.BURTON_ACTIVITY={record(){throw Error('Fixture analytics unavailable')}}});
+     await card.locator('[data-add]').click();
+     assert.equal(await page.locator('#cartCount').textContent(),'1');
+     await page.locator('#cartOpen').click();await visible(page,'#cartDrawer');
+     assert.match(await page.locator('#cartSubtotal').textContent(),/31\.96/);
+     await page.locator('#cartItems [data-remove="CC-010"]').click();
+     assert.equal(await page.locator('#cartCount').textContent(),'0');
+   });
    await test(size+' browse catalogue and guest shopping bag',viewport,async page=>{
      await page.goto(origin+'/#shop');await ready(page);await page.locator('#productGrid .product-card').first().waitFor({state:'visible'});
      assert((await page.locator('#productGrid .product-card').count())>0);

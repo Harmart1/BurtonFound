@@ -57,7 +57,16 @@
     }return false;
   };
   const isCheckoutReady=()=>checkoutReady&&bag.length&&!bagNeedsVerification()&&!bagHasOverlappingUnits()&&bag.every(id=>!bySku.get(id)?.cmsOnly&&bySku.get(id)?.stockState==='available');
-  let stockRefreshSequence=0,stockRefreshing=false;
+  let stockRefreshSequence=0,stockRefreshing=true,stockCheckFinished=false;
+  // The public GET endpoints can fail independently; a slow editorial feed must not hold up payment readiness.
+  async function fetchStoreJson(path,timeout=8000){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
+    try{
+      const response=await fetch(path,{cache:'no-store',signal:controller.signal});
+      return response.ok?await response.json():null;
+    }catch{return null;}
+    finally{clearTimeout(timer);}
+  }
   const refreshWhenIdle=()=>{if(!document.hidden&&!stockRefreshing&&!checkoutInFlight&&!cancelInFlight&&!validPending(pendingCheckout)&&!$('cartDrawer')?.classList.contains('open')&&!$('productDialog')?.open)void loadLiveStatus();};
   async function loadLiveStatus(){
     const sequence=++stockRefreshSequence;
@@ -66,35 +75,44 @@
     liveApprovedSkus=new Set();
     window.BURTON_DISCOVERY_VIEW?.setStock(null);
     renderCart();
-    try {
-      const health=await fetch('/api/health',{cache:'no-store'});
-      if(sequence!==stockRefreshSequence)return;
-      if(health.ok){const v=await health.json();if(sequence!==stockRefreshSequence)return;checkoutMode=v.checkout||'preview_only';shippingMode=v.shippingMode||'flat_rate';checkoutReady=['test_mode','live_mode','configured'].includes(checkoutMode);allowedShippingCountries=Array.isArray(v.shippingCountries)?v.shippingCountries:['CA'];flatRates=Array.isArray(v.flatRates)?v.flatRates.filter(r=>['CA','US'].includes(r.country)&&Number.isInteger(r.standard)&&r.standard>0):[];if(!flatRates.some(r=>r.country===flatCountry))flatCountry=flatRates[0]?.country||'CA';const menu=$('shipCountry');if(menu){for(const opt of menu.options){opt.disabled=!allowedShippingCountries.includes(opt.value);}if(!allowedShippingCountries.includes(menu.value)){menu.value=allowedShippingCountries.find(c=>[...menu.options].some(o=>o.value===c))||'CA';}}}else{checkoutReady=false;checkoutMode='preview_only';}
-      const res=await fetch('/api/catalog',{cache:'no-store'});
-      if(sequence!==stockRefreshSequence)return;
-      if(res.ok){const v=await res.json();if(sequence!==stockRefreshSequence)return;if(v.configured===true&&Array.isArray(v.items)&&window.BURTON_DISCOVERY?.stockMap(v)){
-        window.BURTON_DISCOVERY_VIEW?.setStock(v);inventoryConnected=true;for(const p of items){if(!p.cmsOnly)p.stockState='unavailable';}liveApprovedSkus=new Set(v.items.filter(row=>row.checkout_eligible===true).map(row=>row.sku));for(const row of v.items){const p=bySku.get(row.sku);if(!p||p.cmsOnly)continue;
-          if(Number.isInteger(row.price_cents)&&row.price_cents>0)p.price=row.price_cents/100;
-          p.stockState=row.available&&Number.isInteger(row.price_cents)&&row.price_cents>0?'available':'unavailable';
-        }
-      }}
-      if(!inventoryConnected)checkoutReady=false;
-    }catch(e){if(sequence!==stockRefreshSequence)return;checkoutReady=false;checkoutMode='preview_only';console.info('Live commerce unavailable; preview browsing remains enabled.');}
+    const [health,catalog]=await Promise.all([fetchStoreJson('/api/health'),fetchStoreJson('/api/catalog')]);
     if(sequence!==stockRefreshSequence)return;
-    await loadPublishedCms();
-    if(sequence!==stockRefreshSequence)return;
-    stockRefreshing=false;setPreview();renderProducts();renderCart();window.BURTON_GIFT_COMPARE?.refresh();
+    checkoutMode=health?.checkout||'preview_only';
+    shippingMode=health?.shippingMode||'flat_rate';
+    checkoutReady=['test_mode','live_mode','configured'].includes(checkoutMode);
+    allowedShippingCountries=Array.isArray(health?.shippingCountries)?health.shippingCountries:['CA'];
+    flatRates=Array.isArray(health?.flatRates)?health.flatRates.filter(r=>['CA','US'].includes(r.country)&&Number.isInteger(r.standard)&&r.standard>0):[];
+    if(!flatRates.some(r=>r.country===flatCountry))flatCountry=flatRates[0]?.country||'CA';
+    const menu=$('shipCountry');
+    if(menu){
+      for(const opt of menu.options)opt.disabled=!allowedShippingCountries.includes(opt.value);
+      if(!allowedShippingCountries.includes(menu.value))menu.value=allowedShippingCountries.find(c=>[...menu.options].some(o=>o.value===c))||'CA';
+    }
+    if(catalog?.configured===true&&Array.isArray(catalog.items)&&window.BURTON_DISCOVERY?.stockMap(catalog)){
+      window.BURTON_DISCOVERY_VIEW?.setStock(catalog);inventoryConnected=true;
+      for(const p of items){if(!p.cmsOnly)p.stockState='unavailable';}
+      liveApprovedSkus=new Set(catalog.items.filter(row=>row.checkout_eligible===true).map(row=>row.sku));
+      for(const row of catalog.items){
+        const p=bySku.get(row.sku);if(!p||p.cmsOnly)continue;
+        if(Number.isInteger(row.price_cents)&&row.price_cents>0)p.price=row.price_cents/100;
+        p.stockState=row.available&&Number.isInteger(row.price_cents)&&row.price_cents>0?'available':'unavailable';
+      }
+    }
+    if(!inventoryConnected)checkoutReady=false;
+    stockRefreshing=false;stockCheckFinished=true;setPreview();renderProducts();renderCart();refreshOpenDetail();window.BURTON_GIFT_COMPARE?.refresh();
+    // Do not delay checkout or cancellation recovery for optional editorial content.
+    void loadPublishedCms(sequence).then(changed=>{
+      if(changed&&sequence===stockRefreshSequence){renderProducts();renderCart();refreshOpenDetail();window.BURTON_GIFT_COMPARE?.refresh();}
+    });
   }
 
   /* Published editorial overrides. CMS-only products always remain non-sale previews.
      Backend bf_products stock and price are authoritative for existing purchasable SKUs. */
   let cmsAnnouncement=null;
-  async function loadPublishedCms(){
+  async function loadPublishedCms(sequence){
     try{
-      const response=await fetch('/api/cms/published',{cache:'no-store'});
-      if(!response.ok)return;
-      const body=await response.json();
-      if(!Array.isArray(body.entries))return;
+      const body=await fetchStoreJson('/api/cms/published');
+      if(sequence!==stockRefreshSequence||!Array.isArray(body?.entries)||!body.entries.length)return false;
       for(const entry of body.entries){
         const d=entry.data||{};
         if(entry.kind==='product'){
@@ -112,7 +130,7 @@
           if(typeof d.condition==='string')p.condition=d.condition;
           if(typeof d.year==='number'||d.year===null)p.year=d.year;
           if(p.cmsOnly&&typeof d.collection==='string')p.collection=d.collection;
-          if(typeof d.priceCAD==='number'&&!inventoryConnected)p.price=d.priceCAD;
+          if(p.cmsOnly&&typeof d.priceCAD==='number')p.price=d.priceCAD;
           if(p.cmsOnly)p.stockState='unavailable';
         }else if(entry.kind==='page'&&entry.key==='home'){
           const h=document.querySelector('.lead-intro h1'),p=document.querySelector('.lead-intro > p');
@@ -131,7 +149,8 @@
           cmsAnnouncement.append(strong,span);
         }
       }
-    }catch(e){console.info('Editorial updates unavailable; showing saved catalogue.')}
+      return true;
+    }catch(e){console.info('Editorial updates unavailable; showing saved catalogue.');return false;}
   }
   const dateText=p=>p.collection==='hollywood'?(p.dateLabel||'Printing date unverified'):String(p.year||'Date unverified');
   const itemHasDecade=(p,d)=>d==='all'||(!p.cmsOnly&&(p.type==='bundle'?(p.catalogIds||[]).some(id=>Math.floor(Number(byArchive.get(id)?.year||0)/10)*10===Number(d)):Math.floor(Number(p.year||0)/10)*10===Number(d)));
@@ -143,8 +162,16 @@
     el.hidden=!testing;
     el.textContent=testing?'STRIPE TEST MODE · Demonstration checkout only · No real money is charged. Use Stripe test card details, never a real card.':'';
   }
+  // Match terms independently across product names, subjects, dates, brands and catalogue identifiers.
+  const normalizeSearch=value=>String(value??'').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  function matchesSearch(p){
+    if(!search)return true;
+    const decade=Number.isFinite(p.year)?Math.floor(p.year/10)*10+'s':'';
+    const haystack=normalizeSearch([p.title,p.year,decade,p.dateLabel,p.sku,p.shortDescription,p.theme,p.brand,p.category,window.BURTON_DISCOVERY?.collection(p),...(p.tags||[]),...(p.catalogIds||[])].join(' '));
+    return search.split(' ').every(word=>haystack.includes(word));
+  }
   function renderProducts(){
-    let list=items.filter(p=>(currentFilter==='all'||p.type===currentFilter)&&(currentCollection==='all'||p.collection===currentCollection)&&itemHasDecade(p,currentDecade)&&(!search||[p.title,p.year,p.sku,p.shortDescription,p.theme,(p.catalogIds||[]).join(' ')].join(' ').toLowerCase().includes(search)));
+    let list=items.filter(p=>(currentFilter==='all'||p.type===currentFilter)&&(currentCollection==='all'||p.collection===currentCollection)&&itemHasDecade(p,currentDecade)&&matchesSearch(p));
     if(currentSort==='featured'){
       const orders=window.BURTON_FEATURED?.orders||{};
       const priority=orders[currentCollection+':'+currentFilter]||orders[currentCollection+':all']||orders['all:'+currentFilter]||orders['all:all']||[];
@@ -162,19 +189,27 @@
     // Preserve the requested sort within availability groups; never prioritize a sold item.
     if(currentSort!=='featured')list.sort((a,b)=>Number(a.stockState==='unavailable')-Number(b.stockState==='unavailable'));
     // Counts reflect the selected collection, era and search instead of stale HTML numbers.
-    const countPool=items.filter(p=>(currentCollection==='all'||p.collection===currentCollection)&&itemHasDecade(p,currentDecade)&&(!search||[p.title,p.year,p.sku,p.shortDescription,p.theme,(p.catalogIds||[]).join(' ')].join(' ').toLowerCase().includes(search)));
+    const countPool=items.filter(p=>(currentCollection==='all'||p.collection===currentCollection)&&itemHasDecade(p,currentDecade)&&matchesSearch(p));
     for(const tab of document.querySelectorAll('.tab[data-filter]')){
       const el=tab.querySelector('span');
-      if(el)el.textContent=String(countPool.filter(p=>p.type===tab.dataset.filter).length);
+      if(el)el.textContent=String(countPool.filter(p=>tab.dataset.filter==='all'||p.type===tab.dataset.filter).length);
     }
+    const grid=$('productGrid'),active=document.activeElement,focusedCard=grid.contains(active)?active.closest('[data-sku]'):null;
+    const focusedSku=focusedCard?.dataset.sku,focusedAction=focusedSku?['view','watch','add','compare'].find(action=>active.hasAttribute('data-'+action)):null;
     $('productGrid').innerHTML=list.map(p=>{
       let badge=p.collection==='automobiles'?(p.type==='bundle'?p.catalogIds.length+' AUTOMOBILE PRINTS · CURATED SET':'VINTAGE AUTOMOBILE ADVERTISING'):p.cmsOnly&&p.collection==='hollywood'?(p.draftDuplicate?'ALTERNATE SCAN · REVIEW':p.type==='bundle'?`${p.catalogIds.length} SCANS · CURATED SET`:'NEW HOLLYWOOD FIND · PREVIEW'):p.type==='bundle'?`${p.catalogIds.length} PIECES · ONE SET`:p.collection==='hollywood'?'CLASSIC FILM EPHEMERA':'VINTAGE COCA-COLA AD';
       let watched=!!window.BURTON_ACCOUNT?.isWatching?.(p.sku);
       let cat=p.collection==='automobiles'?'AUTOMOBILES · '+(p.type==='bundle'?'CURATED SET':p.brand||'VINTAGE CAR'):p.cmsOnly&&p.collection==='hollywood'?('OLD HOLLYWOOD · '+(p.type==='bundle'?'CURATED SET':p.theme)):p.type==='bundle'?'CURATED SET':p.collection==='hollywood'?'OLD HOLLYWOOD · '+(p.issue&&p.issue!=='Unknown'&&p.issue!=='Publication unconfirmed'?p.issue:'PRINT DATE UNVERIFIED'):`${p.year} · VINTAGE ADVERTISING`;
       return `<article class="product-card" data-sku="${safe(p.sku)}">
         <button class="product-media" type="button" data-view="${safe(p.sku)}" aria-label="View ${safe(p.title)} details"><span class="media-kicker">${safe(p.cmsOnly&&p.collection==='hollywood'?badge:p.cmsOnly?'COMING SOON · PREVIEW':p.stockState==='unavailable'?'SOLD OR RESERVED':p.collection==='automobiles'?badge:needsVerification(p)?'STOCK REVIEW':badge)}</span><img src="${safe(p.image)}" alt="${safe(p.shortDescription)}" loading="lazy" decoding="async" width="800" height="900"><span class="media-view" aria-hidden="true">↗</span></button><button class="product-watch ${watched?'watch-active':''}" type="button" data-watch="${safe(p.sku)}" aria-pressed="${watched}" aria-label="${watched?'Remove from':'Add to'} watchlist: ${safe(p.title)}" title="${watched?'Remove from watchlist':'Watch this find'}">${watched?'♥':'♡'}</button>
-        <div class="product-info"><p class="product-meta">${safe(cat)}</p><h3 class="product-title">${safe(p.title)}</h3><p class="product-desc">${safe(p.shortDescription).replace(/[.\s]+$/,'')}.</p><div class="product-price-row"><div class="product-price">${p.cmsOnly&&p.draftDuplicate?'Alternate scan · unpriced':p.cmsOnly?'Suggested '+money(p.price)+' CAD':money(p.price)+' CAD'}</div><button class="add-small" type="button" data-add="${safe(p.sku)}" ${p.cmsOnly||bag.includes(p.sku)||p.stockState==='unavailable'?'disabled':''}>${p.cmsOnly?'STOCK REVIEW':p.stockState==='unavailable'?'UNAVAILABLE':bag.includes(p.sku)?'IN YOUR BAG':'ADD TO BAG'}</button></div>${p.cmsOnly?'':`<button class="bf-compare-button" type="button" data-compare="${safe(p.sku)}" aria-pressed="${!!window.BURTON_GIFT_COMPARE?.has(p.sku)}">${window.BURTON_GIFT_COMPARE?.has(p.sku)?'Remove from comparison':'Compare'}</button>`}</div></article>`;
+        <div class="product-info"><p class="product-meta">${safe(cat)}</p><h3 class="product-title">${safe(p.title)}</h3><p class="product-desc">${safe(p.shortDescription).replace(/[.\s]+$/,'')}.</p><div class="product-price-row"><div class="product-price">${p.cmsOnly&&p.draftDuplicate?'Alternate scan · unpriced':p.cmsOnly?'Suggested '+money(p.price)+' CAD':!stockCheckFinished?'Checking price…':money(p.price)+' CAD'}</div><button class="add-small" type="button" data-add="${safe(p.sku)}" ${p.cmsOnly||bag.includes(p.sku)||p.stockState==='unavailable'?'disabled':''}>${p.cmsOnly?'STOCK REVIEW':p.stockState==='unavailable'?'UNAVAILABLE':bag.includes(p.sku)?'IN YOUR BAG':'ADD TO BAG'}</button></div>${p.cmsOnly?'':`<button class="bf-compare-button" type="button" data-compare="${safe(p.sku)}" aria-pressed="${!!window.BURTON_GIFT_COMPARE?.has(p.sku)}">${window.BURTON_GIFT_COMPARE?.has(p.sku)?'Remove from comparison':'Compare'}</button>`}</div></article>`;
     }).join('');
+    // Background stock refreshes must not throw keyboard shoppers back to the top of the page.
+    if(focusedSku){
+      const card=[...grid.querySelectorAll('[data-sku]')].find(el=>el.dataset.sku===focusedSku);
+      const replacement=focusedAction&&card?.querySelector('[data-'+focusedAction+']:not(:disabled)');
+      (replacement||card?.querySelector('[data-view]')||$('catalogSearch'))?.focus({preventScroll:true});
+    }
     $('noResults').hidden=!!list.length;
     const empty=$('emptyShopCopy');if(empty)empty.textContent=currentCollection==='books'?'The vintage books department is being catalogued. No books are listed for purchase yet. Browse existing finds or save your interest in your collector profile.':currentCollection==='collectibles'?'The collectibles department is being curated. No objects are listed for purchase yet. Browse the current archive or save your interest in your collector profile.' :currentCollection==='automobiles'?'No automobile print designs match these filters. Clear the filters to browse all 80 pictured advertisements and 18 curated sets.':'No treasures match that search.';
     $('catalogCount').textContent=list.length+' of '+items.length+' catalogue products · CAD';
@@ -188,7 +223,7 @@
     const units=new Set(p.catalogIds||[sku]);
     const conflict=bag.map(id=>bySku.get(id)).find(existing=>existing&&(existing.catalogIds||[existing.sku]).some(unit=>units.has(unit)));
     if(conflict){toast('A selected item is already included in '+conflict.title+'. Remove that item or set first.');return;}
-    bag.push(sku);window.BURTON_ACTIVITY?.record('add_to_bag',p.type==='bundle'?'sets':p.collection||'other');saveBag();renderProducts();renderCart();window.BURTON_DISCOVERY_VIEW?.renderSaved();
+    bag.push(sku);try{window.BURTON_ACTIVITY?.record('add_to_bag',p.type==='bundle'?'sets':p.collection||'other');}catch{/* Optional analytics must not prevent saving the bag. */}saveBag();renderProducts();renderCart();window.BURTON_DISCOVERY_VIEW?.renderSaved();
     toast('A good find! Added to your paper bag.');
   }
   function removeItem(sku){if(checkoutInFlight)return;bag=bag.filter(s=>s!==sku);saveBag();renderProducts();renderCart();window.BURTON_DISCOVERY_VIEW?.renderSaved();if(validPending(pendingCheckout)&&pendingCheckout.skus.includes(sku))void cancelPending();else void loadLiveStatus();}
@@ -221,7 +256,7 @@
     }).join(''):`<div class="cart-empty"><span>✳</span><h3>Your bag is a blank page.</h3><p>A good find is just around the corner.</p><button type="button" class="btn btn-outline" id="bagBrowse">Explore the shelves ↗</button></div>`;
     const enquiryOnly=bagNeedsVerification();
     const b=$('checkoutButton');b.disabled=stockRefreshing||!!cancelInFlight||checkoutInFlight||!bag.length||bagHasOverlappingUnits()||bag.some(sku=>bySku.get(sku)?.stockState==='unavailable')||(checkoutReady&&!enquiryOnly&&shippingMode==='live_carrier'&&!activeShippingQuote);
-    const terms=$('livePurchaseTerms'),accept=$('liveTermsAccepted');const liveReview=checkoutMode==='live_mode'&&checkoutReady&&bag.length>0&&!enquiryOnly;
+    const terms=$('livePurchaseTerms'),accept=$('liveTermsAccepted');const liveReview=checkoutMode==='live_mode'&&checkoutReady&&bag.length>0&&!enquiryOnly&&!bagHasOverlappingUnits()&&!bag.some(sku=>bySku.get(sku)?.stockState==='unavailable');
     if(terms)terms.hidden=!liveReview; // Keep the button actionable so an unchecked terms box receives a clear prompt; handleCheckout still requires consent.
     const flat=$('flatShipping'),flatMenu=$('flatShipCountry'),flatPrice=$('flatShippingPrice');
     if(flat&&flatMenu&&flatPrice){
@@ -291,6 +326,25 @@
   }
   function galleryImages(p){return p.type==='bundle'?[p.image,...p.images]:p.images;}
   function renderDetailImage(){if(!selectedProduct)return;const imgs=galleryImages(selectedProduct);const hero=$('detailHeroImage');if(!hero)return;hero.src=imgs[selectedImage];hero.alt=selectedProduct.type==='bundle'?`Photo ${selectedImage+1} of ${selectedProduct.catalogIds.length+1} in ${selectedProduct.title}`:selectedProduct.shortDescription;document.querySelectorAll('[data-thumb]').forEach(b=>{b.classList.toggle('active',Number(b.dataset.thumb)===selectedImage);b.setAttribute('aria-pressed',Number(b.dataset.thumb)===selectedImage?'true':'false');});}
+  function detailAvailability(p){
+    return p.cmsOnly?'Not yet listed':stockRefreshing?'Checking current stock…':!inventoryConnected?'Stock not confirmed · enquire before purchase':p.stockState==='unavailable'?'Sold or reserved':needsVerification(p)?'Purchase request available':checkoutReady?'In stock · checked at checkout':'Available · enquire to arrange purchase';
+  }
+  function detailPrice(p){
+    const qualifier=p.cmsOnly?'CAD · ENQUIRE':needsVerification(p)||p.collection==='hollywood'?'CAD · ASKING PRICE':'CAD · ORIGINAL PRINTED PAPER';
+    if(p.cmsOnly&&p.draftDuplicate)return 'Alternate scan · not separately priced <small>'+qualifier+'</small>';
+    if(!p.cmsOnly&&!stockCheckFinished)return 'Checking live price…';
+    return money(p.price)+' <small>'+qualifier+'</small>';
+  }
+  function refreshOpenDetail(){
+    if(!$('productDialog')?.open||!selectedProduct)return;
+    const p=selectedProduct,price=$('detailPrice'),availability=$('detailAvailability'),add=$('detailAdd');
+    if(price)price.innerHTML=detailPrice(p);
+    if(availability)availability.textContent=detailAvailability(p);
+    if(add){
+      add.disabled=!!(p.cmsOnly||bag.includes(p.sku)||p.stockState==='unavailable');
+      add.innerHTML=(p.cmsOnly?'Awaiting stock verification':p.stockState==='unavailable'?'Currently unavailable':bag.includes(p.sku)?'Already in your paper bag':'Add to the paper bag')+' <span>↗</span>';
+    }
+  }
   function openDetails(sku,focusArchiveId){
     const p=bySku.get(sku);if(!p)return;selectedProduct=p;const imgs=galleryImages(p);selectedImage=focusArchiveId&&p.type==='bundle'?Math.max(0,p.catalogIds.indexOf(focusArchiveId)+1):0;
     const hollywood=p.collection==='hollywood',automobile=p.collection==='automobiles';
@@ -300,9 +354,7 @@
       p.memberOfSet?`<p><a class="bf-native-set-link" href="old-hollywood-new.html#sets">Browse the curated Old Hollywood sets</a></p>`:'';
     const dateLabel=hollywood||automobile?safe(p.dateLabel||'Print date unverified'):safe(p.year||p.issue);
     const headerLabel=automobile?'VINTAGE AUTOMOBILES · '+p.sku:hollywood?'OLD HOLLYWOOD · '+p.sku:p.type==='bundle'?'CURATED ORIGINALS · '+p.sku:'VINTAGE ADVERTISEMENT · '+p.sku;
-    const availability=p.cmsOnly?'Not yet listed':p.stockState==='unavailable'?'Sold or reserved':needsVerification(p)?'Purchase request available':checkoutReady?'In stock · checked at checkout':'Available · enquire to arrange purchase';
-    const priceQualifier=p.cmsOnly?'<small>CAD · ENQUIRE</small>':needsVerification(p)?'<small>CAD · ASKING PRICE</small>':hollywood?'<small>CAD · ASKING PRICE</small>':'<small>CAD · ORIGINAL PRINTED PAPER</small>';
-    $('productDetails').innerHTML=`<div class="detail-media"><img class="detail-hero-img" id="detailHeroImage" src="${safe(imgs[selectedImage])}" alt="${safe(p.shortDescription)}" width="1050" height="1394"><button type="button" class="detail-zoom" id="detailZoom" aria-label="Enlarge photograph of ${safe(p.title)}">⤢ View larger photo</button><div class="detail-strip">${imgs.length>1?imgs.map((img,i)=>`<button type="button" class="thumb-btn ${i===selectedImage?'active':''}" data-thumb="${i}" aria-pressed="${i===selectedImage}" aria-label="View photograph ${i+1}"><img src="${safe(img)}" alt="Photo ${i+1}"></button>`).join(''):''}</div></div><div class="detail-copy"><p class="eyebrow small">${safe(headerLabel)}</p><h2>${safe(p.title)}</h2><div class="detail-price">${p.cmsOnly&&p.draftDuplicate?'Alternate scan · not separately priced':money(p.price)} ${priceQualifier}</div><p class="detail-intro">${safe(p.shortDescription).replace(/[.\s]+$/,'')}.</p>${extra}<dl class="detail-grid"><div><dt>DATE / PERIOD</dt><dd>${dateLabel}</dd></div><div><dt>CONDITION</dt><dd>${safe(p.condition)}</dd></div><div><dt>PHYSICAL FORMAT</dt><dd>${safe(p.edition)}</dd></div><div><dt>AVAILABILITY</dt><dd>${availability}</dd></div></dl><div class="detail-note"><strong>CONDITION DETAILS.</strong> ${safe(p.conditionNotes||p.condition||'Condition information available on request.')} Measurements and reverse-side photographs may be requested.</div><div class="detail-purchase"><a class="detail-product-link" href="${safe(window.BURTON_PRODUCT_LINKS?.[p.sku]||'index.html?item='+encodeURIComponent(p.sku)+'#shop')}">View &amp; share product page ↗</a><button class="detail-watch" type="button" data-watch="${safe(p.sku)}" aria-pressed="${!!window.BURTON_ACCOUNT?.isWatching?.(p.sku)}">${window.BURTON_ACCOUNT?.isWatching?.(p.sku)?'♥ Watching this find':'♡ Add to watchlist'}</button><button type="button" class="btn btn-dark detail-add" id="detailAdd" ${p.cmsOnly||bag.includes(p.sku)||p.stockState==='unavailable'?'disabled':''}>${p.cmsOnly?'Awaiting stock verification':p.stockState==='unavailable'?'Currently unavailable':bag.includes(p.sku)?'Already in your paper bag':'Add to the paper bag'} <span>↗</span></button><p class="detail-smallprint">${p.cmsOnly?'This is an editorial product listing with a suggested price. Authentication, dimensions, exact condition, quantity and any overlapping scans must be confirmed before sale.':needsVerification(p)?'View the pictured design and ask about paper condition, size or printing history. Adding to your bag does not take payment.':hollywood?'Review the listed date, format and condition details for this piece.':'Actual vintage magazine advertisements shown; sold unframed.'} ${p.cmsOnly?'Save this find to your watchlist to revisit it.':'Request confirmation of condition, shipping, and availability before paying.'}</p></div></div>`;
+    $('productDetails').innerHTML=`<div class="detail-media"><img class="detail-hero-img" id="detailHeroImage" src="${safe(imgs[selectedImage])}" alt="${safe(p.shortDescription)}" width="1050" height="1394"><button type="button" class="detail-zoom" id="detailZoom" aria-label="Enlarge photograph of ${safe(p.title)}">⤢ View larger photo</button><div class="detail-strip">${imgs.length>1?imgs.map((img,i)=>`<button type="button" class="thumb-btn ${i===selectedImage?'active':''}" data-thumb="${i}" aria-pressed="${i===selectedImage}" aria-label="View photograph ${i+1}"><img src="${safe(img)}" alt="Photo ${i+1}"></button>`).join(''):''}</div></div><div class="detail-copy"><p class="eyebrow small">${safe(headerLabel)}</p><h2>${safe(p.title)}</h2><div class="detail-price" id="detailPrice">${detailPrice(p)}</div><p class="detail-intro">${safe(p.shortDescription).replace(/[.\s]+$/,'')}.</p>${extra}<dl class="detail-grid"><div><dt>DATE / PERIOD</dt><dd>${dateLabel}</dd></div><div><dt>CONDITION</dt><dd>${safe(p.condition)}</dd></div><div><dt>PHYSICAL FORMAT</dt><dd>${safe(p.edition)}</dd></div><div><dt>AVAILABILITY</dt><dd id="detailAvailability" role="status">${detailAvailability(p)}</dd></div></dl><div class="detail-note"><strong>CONDITION DETAILS.</strong> ${safe(p.conditionNotes||p.condition||'Condition information available on request.')} Measurements and reverse-side photographs may be requested.</div><div class="detail-purchase"><a class="detail-product-link" href="${safe(window.BURTON_PRODUCT_LINKS?.[p.sku]||'index.html?item='+encodeURIComponent(p.sku)+'#shop')}">View &amp; share product page ↗</a><button class="detail-watch" type="button" data-watch="${safe(p.sku)}" aria-pressed="${!!window.BURTON_ACCOUNT?.isWatching?.(p.sku)}">${window.BURTON_ACCOUNT?.isWatching?.(p.sku)?'♥ Watching this find':'♡ Add to watchlist'}</button><button type="button" class="btn btn-dark detail-add" id="detailAdd" ${p.cmsOnly||bag.includes(p.sku)||p.stockState==='unavailable'?'disabled':''}>${p.cmsOnly?'Awaiting stock verification':p.stockState==='unavailable'?'Currently unavailable':bag.includes(p.sku)?'Already in your paper bag':'Add to the paper bag'} <span>↗</span></button><p class="detail-smallprint">${p.cmsOnly?'This is an editorial product listing with a suggested price. Authentication, dimensions, exact condition, quantity and any overlapping scans must be confirmed before sale.':needsVerification(p)?'View the pictured design and ask about paper condition, size or printing history. Adding to your bag does not take payment.':hollywood?'Review the listed date, format and condition details for this piece.':'Actual vintage magazine advertisements shown; sold unframed.'} ${p.cmsOnly?'Save this find to your watchlist to revisit it.':'Request confirmation of condition, shipping, and availability before paying.'}</p></div></div>`;
     const related=document.createElement('section');related.id='relatedFinds';related.className='bf-related-finds';related.hidden=true;$('productDetails').querySelector('.detail-copy')?.append(related);window.BURTON_DISCOVERY_VIEW?.showRelated(p);
     $('productDialog').showModal();renderDetailImage();
   }
@@ -334,7 +386,7 @@
     // Only SKU identifiers present in this catalogue can open a product.
     try {const linked=new URLSearchParams(window.location.search).get('item');if(linked&&bySku.has(linked))openDetails(linked);} catch {}
     function selectFilter(type){currentFilter=type;document.querySelectorAll('.tab').forEach(b=>{const selected=b.dataset.filter===type;b.classList.toggle('active',selected);b.setAttribute('aria-pressed',String(selected));});}
-    function selectCollection(name,listingType='all'){currentCollection=name;currentDecade='all';$('decadeFilter').value='all';$('collectionFilter').value=name;selectFilter(listingType);renderProducts();}
+    function selectCollection(name,listingType='all'){currentCollection=name;currentDecade='all';search='';$('catalogSearch').value='';$('decadeFilter').value='all';$('collectionFilter').value=name;selectFilter(listingType);renderProducts();}
     // Shareable product/collection links can also open the automobile shelf and bag.
     try {
       const params=new URLSearchParams(window.location.search),requested=params.get('collection');
@@ -354,8 +406,8 @@
     $('catalogSort').addEventListener('change',e=>{currentSort=e.target.value;renderProducts();});
     $('decadeFilter').addEventListener('change',e=>{currentDecade=e.target.value;renderProducts();});
     document.querySelectorAll('[data-era]').forEach(button=>button.addEventListener('click',()=>{currentDecade=button.dataset.era;currentCollection='all';$('collectionFilter').value='all';selectFilter('all');$('decadeFilter').value=currentDecade;renderProducts();$('shop').scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});}));
-    $('catalogSearch').addEventListener('input',e=>{search=e.target.value.trim().toLowerCase();renderProducts();});
-    $('clearSearch').addEventListener('click',()=>{search='';currentDecade='all';currentCollection='all';$('collectionFilter').value='all';$('decadeFilter').value='all';$('catalogSearch').value='';selectFilter('all');renderProducts();});
+    $('catalogSearch').addEventListener('input',e=>{search=normalizeSearch(e.target.value);renderProducts();});
+    $('clearSearch').addEventListener('click',()=>{search='';currentDecade='all';currentCollection='all';$('collectionFilter').value='all';$('decadeFilter').value='all';$('catalogSearch').value='';selectFilter('all');renderProducts();$('catalogSearch').focus({preventScroll:true});});
     $('searchOpen').addEventListener('click',()=>{$('shop').scrollIntoView({behavior:'auto'});$('catalogSearch').focus({preventScroll:true});});
     $('productGrid').addEventListener('click',e=>{const watched=e.target.closest('[data-watch]');if(watched){window.BURTON_ACCOUNT?.toggleWatch?.(watched.dataset.watch);return;}const btn=e.target.closest('[data-view],[data-add]');if(!btn)return;if(btn.dataset.view)openDetails(btn.dataset.view);else addItem(btn.dataset.add);});
     $('archiveGrid').addEventListener('click',e=>{const btn=e.target.closest('[data-archive]');if(!btn)return;const a=btn.dataset.archive;const p=items.find(p=>p.catalogIds.includes(a));if(p)openDetails(p.sku,a);});

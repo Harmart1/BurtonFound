@@ -23,3 +23,5 @@ December 8: deploy improved payment-confirmation recovery and live owner operati
 December 11: publish broader shop-wide headline, brand positioning and search/social metadata. Preserve collection navigation and all existing live commerce settings.
 
 December 17: remove misleading homepage checkout-unavailable startup banner; retain genuine test-mode safety notice and shopping-bag payment availability and errors. Preserve existing live commerce settings, prices, inventory, accounts, and Stripe credentials. Verify desktop and mobile with delayed and unavailable endpoints; use existing maintenance postflight and rollback.
+
+December 17: improve multi-term and punctuation-tolerant catalogue search, accurate filter counts, live product-detail price and stock refresh, keyboard focus, and resilience to slow optional editorial content and analytics. Preserve all existing Canadian checkout, inventory, prices, seller credentials and approval settings. No live payment or reservation creation. Require isolated browser QA and existing production rollback checks.
