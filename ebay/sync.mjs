@@ -1,4 +1,4 @@
-import {readFileSync,writeFileSync,renameSync,existsSync,mkdirSync,rmdirSync} from 'node:fs';
+import {readFileSync,writeFileSync,renameSync,mkdirSync,rmdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 import {catalogue} from './catalogue.mjs';
@@ -36,55 +36,75 @@ async function request(url,options={}){
   return r.status===204?{}:r.json();
 }
 export async function reconcile({state,save,api,desired,allowPublish}){
-  // Never restock listings that disappeared, sold, or were manually ended.
-  for(const [sku,x] of Object.entries(state.offers)){
+  const problems=[];
+  const revisions=new Map();
+  const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const metadata=({item,offer:{pricingSummary,...fields}})=>digest({item,fields});
+  // Process withdrawals before permitting any publication. A failed read must
+  // not prevent other unavailable items from being withdrawn.
+  const entries=Object.entries(state.offers).sort(([a],[b])=>Number(desired.has(a))-Number(desired.has(b)));
+  for(const [sku,x] of entries){
     if(x.stopped)continue;
-    if(desired.has(sku)&&x.hash===createHash('sha256').update(JSON.stringify(desired.get(sku))).digest('hex'))continue;
-    const url='offer/'+encodeURIComponent(x.id);
-    const current=await api(url);
-    if(current.sku!=='BFCA-'+sku||current.marketplaceId!=='EBAY_CA')throw Error('Offer mismatch '+sku);
-    if(current.status!=='PUBLISHED'||current.listing?.listingStatus!=='ACTIVE'||Number(current.listing?.soldQuantity)>0){
-      x.stopped=true;save();continue;
-    }
-    if(!desired.has(sku)){
-      await api(url+'/withdraw','POST');x.stopped=true;save();
-    }
+    try{
+      const url='offer/'+encodeURIComponent(x.id);
+      const current=await api(url);
+      if(current.sku!=='BFCA-'+sku||current.marketplaceId!=='EBAY_CA'||
+         String(current.listing?.listingId)!==String(x.listingId))throw Error('Offer mismatch '+sku);
+      const sold=current.listing?.soldQuantity;
+      if(Number.isSafeInteger(sold)&&sold>0){
+        if(!state.blocked?.includes(sku))throw Error('Sale awaiting order import '+sku);
+      }
+      if(current.status!=='PUBLISHED'||current.listing?.listingStatus!=='ACTIVE'){
+        if(!state.blocked?.includes(sku))throw Error('Review ended offer '+sku);
+        x.stopped=true;save();continue;
+      }
+      if(!desired.has(sku)||state.blocked?.includes(sku)){
+        await api(url+'/withdraw','POST');x.stopped=true;save();continue;
+      }
+      if(sold!==0||current.availableQuantity!==1)throw Error('Review quantity '+sku);
+      const target=desired.get(sku);
+      if(x.meta!==metadata(target))throw Error('Review listing details '+sku);
+      const price=current.pricingSummary?.price;
+      if(price?.currency!=='CAD'||!Number.isFinite(Number(price.value)))throw Error('Review currency '+sku);
+      if(Number(price.value)!==Number(target.offer.pricingSummary.price.value))revisions.set(sku,x);
+    }catch(e){problems.push(sku+' '+e.message)}
   }
+  if(Object.keys(state.pending).length)problems.push('Inspect incomplete publication');
+  if(problems.length)throw Error(problems.join(', '));
   for(const [sku,{item,offer}] of desired){
     const x=state.offers[sku];
-    const hash=createHash('sha256').update(JSON.stringify({item,offer})).digest('hex');
-    if(x?.stopped||x?.hash===hash||(!x&&!allowPublish.has(sku)))continue;
-    if(!x&&state.pending[sku])throw Error('Inspect incomplete publication '+sku);
+    if(x?!revisions.has(sku):!allowPublish.has(sku))continue;
+    const hash=digest({item,offer});
     if(!x){state.pending[sku]=true;save()}
-    // Keep existing quantities untouched on revisions. Never refill a sold unit.
-    if(x) {
-      const existing=await api('inventory_item/'+encodeURIComponent(offer.sku));
-      if(existing.availability?.shipToLocationAvailability?.quantity!==1)throw Error('Review quantity '+sku);
-      item.availability=existing.availability;
-      delete offer.availableQuantity;
-    }
-    await api('inventory_item/'+encodeURIComponent(offer.sku),'PUT',item);
     if(x){
-      const {sku:unused,marketplaceId,format,...revision}=offer;
-      await api('offer/'+x.id,'PUT',revision);x.hash=hash;
+      // Never PUT inventory on an existing listing. A concurrent purchase
+      // must not be reversed by a price revision.
+      const result=await api('bulk_update_price_quantity','POST',{requests:[
+        {sku:offer.sku,offers:[{offerId:x.id,price:offer.pricingSummary.price}]}
+      ]});
+      const row=result.responses?.[0];
+      if(result.responses?.length!==1||row.sku!==offer.sku||row.statusCode!==200||row.errors?.length)
+        throw Error('Check price revision '+sku);
+      x.hash=hash;
     }else{
+      await api('inventory_item/'+encodeURIComponent(offer.sku),'PUT',item);
       const {offerId}=await api('offer','POST',offer);
       if(!offerId)throw Error('Missing offer ID');
       state.pending[sku]=offerId;save();
       const {listingId}=await api('offer/'+offerId+'/publish','POST');
       if(!listingId)throw Error('Check publication '+sku);
-      state.offers[sku]={id:offerId,listingId,hash};delete state.pending[sku];
+      state.offers[sku]={id:offerId,listingId,hash,meta:metadata({item,offer})};delete state.pending[sku];
     }
     save();
   }
 }
 export async function importSales(orders,state,units,disable,save){
-  const sold=new Set();
+  const sold=new Set(),issues=[];
   for(const order of orders)for(const line of order.lineItems||[]){
     if(!line.sku?.startsWith('BFCA-'))continue;
     const sku=line.sku.slice(5);
-    if(!units.get(sku)?.length)throw Error('Unmapped eBay sale '+sku);
-    if(!state.offers[sku]&&!state.pending[sku])throw Error('Unknown eBay listing '+sku);
+    if(!units.get(sku)?.length){issues.push('Unmapped eBay sale '+sku);continue}
+    if(!state.offers[sku]&&!state.pending[sku])issues.push('Unknown eBay listing '+sku);
     for(const id of units.get(sku))sold.add(id);
   }
   const affected=[...units].filter(([,ids])=>ids.some(id=>sold.has(id))).map(([sku])=>sku);
@@ -94,6 +114,7 @@ export async function importSales(orders,state,units,disable,save){
     state.blocked.push(...fresh);save();
     console.warn('Review eBay sale and any concurrent web holds',fresh);
   }
+  if(issues.length)throw Error(issues.join(', '));
 }
 async function main(){
   const env=process.env;
@@ -137,7 +158,10 @@ async function main(){
   for(let offset=0;;){
     const filter='creationdate:['+new Date(start-3600000).toISOString()+'..'+new Date(now).toISOString()+']';
     const page=await api('fulfillment/v1/order?'+new URLSearchParams({filter,offset,limit:100}));
+    if(!Number.isSafeInteger(page.total)||page.total<0||page.total>0&&!Array.isArray(page.orders))
+      throw Error('Invalid order page');
     orders.push(...page.orders||[]);
+    if(!page.next&&orders.length!==page.total)throw Error('Incomplete eBay orders');
     if(!page.next)break;
     if(!page.orders?.length)throw Error('Incomplete eBay orders');
     offset+=page.orders.length;
@@ -152,8 +176,16 @@ async function main(){
   if(snapshot.configured!==true||!snapshot.items?.length)throw Error('Missing stock');
   const stock=new Map(snapshot.items.map(x=>[x.sku,x]));
   if(stock.size!==snapshot.items.length)throw Error('Duplicate stock');
-  const desired=eligible(catalogue(),stock,units,rules,new Set(state.blocked));
+  const rows=catalogue();
+  for(const p of rows){
+    if(!units.has(p.sku)||JSON.stringify([...units.get(p.sku)].sort())!==JSON.stringify([...p.units].sort()))
+      throw Error('Check physical units '+p.sku);
+  }
+  const desired=eligible(rows,stock,units,rules,new Set(state.blocked));
   await reconcile({state,save,api,desired,allowPublish:new Set((env.BF_PUBLISH_SKUS||'').split(','))});
+  state.lastSuccess=new Date().toISOString();save();
+  console.log(JSON.stringify({mode:env.BF_EBAY_MODE,lastSuccess:state.lastSuccess,
+    active:Object.values(state.offers).filter(o=>!o.stopped).length,blocked:state.blocked.length}));
 }
 if(process.argv[1]===resolve('ebay/sync.mjs')){
   const lock=resolve(process.env.BF_PRIVATE_DIR||'.','ebay.lock');

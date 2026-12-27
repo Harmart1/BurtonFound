@@ -261,6 +261,21 @@ try{
        await hidden(page,'#bfBackToTop');
      }
    });
+   await test(size+' stock changes while the bag stays open',viewport,async page=>{
+     let available=true;
+     await page.addInitScript(()=>localStorage.setItem('bf_guest_active_bag_v2','["CC-010"]'));
+     await page.route('**/api/catalog',route=>route.fulfill({json:{configured:true,items:[{sku:'CC-010',price_cents:3995,available,checkout_eligible:true}]}}));
+     await page.goto(origin+'/#shop');await ready(page);
+     await page.locator('#cartOpen').click();await visible(page,'#cartDrawer');
+     await page.waitForFunction(()=>document.querySelector('#cartItems [data-remove]'));
+     available=false;
+     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+     await page.waitForFunction(()=>document.querySelector('#cartItems').textContent.includes('Sold or reserved'));
+     assert(await page.locator('#checkoutButton').isDisabled());
+     available=true;
+     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+     await page.waitForFunction(()=>!document.querySelector('#cartItems').textContent.includes('Sold or reserved'));
+   });
    await test(size+' share-link pricing, independent editorial loading and flexible catalogue search',viewport,async page=>{
      let releaseCatalog,releaseEditorial,editorialStarted;
      const catalogGate=new Promise(resolve=>{releaseCatalog=resolve;});
