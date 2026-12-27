@@ -77,3 +77,10 @@ test('a bad order line does not prevent blocking known sales',async()=>{
     state,units,async()=>{},()=>{}),/Unmapped/);
   assert(state.blocked.includes('SET-A'));
 });
+test('a confirmed sold quantity blocks web stock before the order feed catches up',async()=>{
+  const {opts,remote}=await published();
+  remote.listing.soldQuantity=1;
+  opts.onSale=sku=>importSales([{lineItems:[{sku:'BFCA-'+sku}]}],opts.state,units,async()=>{},opts.save);
+  await assert.rejects(reconcile(opts),/awaiting/);
+  assert(opts.state.blocked.includes('CC-001'));
+});

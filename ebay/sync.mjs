@@ -35,7 +35,7 @@ async function request(url,options={}){
   if(!r.ok)throw Error(new URL(url).pathname+' HTTP '+r.status+' '+((await r.json().catch(()=>null))?.errors?.[0]?.errorId||''));
   return r.status===204?{}:r.json();
 }
-export async function reconcile({state,save,api,desired,allowPublish}){
+export async function reconcile({state,save,api,desired,allowPublish,onSale}){
   const problems=[];
   const revisions=new Map();
   const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -52,7 +52,10 @@ export async function reconcile({state,save,api,desired,allowPublish}){
          String(current.listing?.listingId)!==String(x.listingId))throw Error('Offer mismatch '+sku);
       const sold=current.listing?.soldQuantity;
       if(Number.isSafeInteger(sold)&&sold>0){
-        if(!state.blocked?.includes(sku))throw Error('Sale awaiting order import '+sku);
+        if(!state.blocked?.includes(sku)){
+          await onSale?.(sku);
+          throw Error('Sale awaiting order import '+sku);
+        }
       }
       if(current.status!=='PUBLISHED'||current.listing?.listingStatus!=='ACTIVE'){
         if(!state.blocked?.includes(sku))throw Error('Review ended offer '+sku);
@@ -166,11 +169,12 @@ async function main(){
     if(!page.orders?.length)throw Error('Incomplete eBay orders');
     offset+=page.orders.length;
   }
-  await importSales(orders,state,units,async skus=>{
+  const disable=async skus=>{
     if(skus.some(s=>!/^[-A-Za-z0-9_]+$/.test(s)))throw Error('Invalid SKU');
     const result=await rest('bf_products?select=sku&sku=in.('+skus.join(',')+')','PATCH',{active:false});
     if(result.length!==skus.length)throw Error('Incomplete inventory block');
-  },save);
+  };
+  await importSales(orders,state,units,disable,save);
   state.since=new Date(now).toISOString();save();
   const snapshot=await request(live?'https://burtonandfound.ca/api/catalog':need('BF_TEST_CATALOG'));
   if(snapshot.configured!==true||!snapshot.items?.length)throw Error('Missing stock');
@@ -182,7 +186,9 @@ async function main(){
       throw Error('Check physical units '+p.sku);
   }
   const desired=eligible(rows,stock,units,rules,new Set(state.blocked));
-  await reconcile({state,save,api,desired,allowPublish:new Set((env.BF_PUBLISH_SKUS||'').split(','))});
+  await reconcile({state,save,api,desired,
+    onSale:sku=>importSales([{lineItems:[{sku:'BFCA-'+sku}]}],state,units,disable,save),
+    allowPublish:new Set((env.BF_PUBLISH_SKUS||'').split(','))});
   state.lastSuccess=new Date().toISOString();save();
   console.log(JSON.stringify({mode:env.BF_EBAY_MODE,lastSuccess:state.lastSuccess,
     active:Object.values(state.offers).filter(o=>!o.stopped).length,blocked:state.blocked.length}));
