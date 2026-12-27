@@ -67,16 +67,39 @@
     }catch{return null;}
     finally{clearTimeout(timer);}
   }
-  const refreshWhenIdle=()=>{if(!document.hidden&&!stockRefreshing&&!checkoutInFlight&&!cancelInFlight&&!validPending(pendingCheckout)&&!$('cartDrawer')?.classList.contains('open')&&!$('productDialog')?.open)void loadLiveStatus();};
-  async function loadLiveStatus(){
+  let lastSnapshot='',polling=false;
+  const canPoll=()=>!document.hidden&&!stockRefreshing&&!checkoutInFlight&&!cancelInFlight&&!validPending(pendingCheckout);
+  const readStock=()=>Promise.all([fetchStoreJson('/api/health'),fetchStoreJson('/api/catalog')]);
+  async function refreshWhenIdle(){
+    if(polling||!canPoll())return;
+    polling=true;
+    const before=stockRefreshSequence;
+    try{
+      const snapshot=await readStock();
+      if(before!==stockRefreshSequence||!canPoll()||JSON.stringify(snapshot)===lastSnapshot)return;
+      // Leave focus and shipping fields alone when nothing changed.
+      const oldPrices=bag.map(id=>bySku.get(id)?.price);
+      const oldRates=JSON.stringify(flatRates);
+      await loadLiveStatus(snapshot);
+      if(!inventoryConnected||oldRates!==JSON.stringify(flatRates)||bag.some((id,i)=>
+        bySku.get(id)?.stockState!=='available'||bySku.get(id)?.price!==oldPrices[i])){
+        if($('liveTermsAccepted'))$('liveTermsAccepted').checked=false;
+        if(bag.length&&inventoryConnected&&bag.every(id=>bySku.get(id)?.stockState==='available'))
+          checkoutError='Your bag has changed. Review the current total before continuing.';
+        renderCart();
+      }
+    }finally{polling=false}
+  }
+  async function loadLiveStatus(snapshot){
     const sequence=++stockRefreshSequence;
     stockRefreshing=true;
     checkoutReady=false;inventoryConnected=false;
     liveApprovedSkus=new Set();
     window.BURTON_DISCOVERY_VIEW?.setStock(null);
     renderCart();
-    const [health,catalog]=await Promise.all([fetchStoreJson('/api/health'),fetchStoreJson('/api/catalog')]);
+    const [health,catalog]=snapshot||await readStock();
     if(sequence!==stockRefreshSequence)return;
+    lastSnapshot=JSON.stringify([health,catalog]);
     checkoutMode=health?.checkout||'preview_only';
     shippingMode=health?.shippingMode||'flat_rate';
     checkoutReady=['test_mode','live_mode','configured'].includes(checkoutMode);
@@ -252,7 +275,7 @@
     $('cartSubtotal').textContent=money(bag.reduce((s,id)=>s+(bySku.get(id)?.price||0),0));
     $('cartItems').innerHTML=bag.length?bag.map(id=>{
       const p=bySku.get(id);
-      return `<div class="cart-item"><img src="${safe(p.image)}" alt=""><div><small>${safe(p.collection==='automobiles'?'VINTAGE AUTOMOBILE ADVERTISING':p.type==='bundle'?'CURATED SET':p.collection==='hollywood'?'OLD HOLLYWOOD EPHEMERA':'ORIGINAL · '+p.year)}</small><strong>${safe(p.title)}</strong><small>${safe(p.sku)} · Qty 1</small><button type="button" data-remove="${safe(p.sku)}">Remove</button></div><b>${money(p.price)}</b></div>`;
+      return `<div class="cart-item"><img src="${safe(p.image)}" alt=""><div><small>${safe(p.collection==='automobiles'?'VINTAGE AUTOMOBILE ADVERTISING':p.type==='bundle'?'CURATED SET':p.collection==='hollywood'?'OLD HOLLYWOOD EPHEMERA':'ORIGINAL · '+p.year)}</small><strong>${safe(p.title)}</strong><small>${safe(p.sku)} · Qty 1${p.stockState==='unavailable'?' · Sold or reserved':''}</small><button type="button" data-remove="${safe(p.sku)}">Remove</button></div><b>${money(p.price)}</b></div>`;
     }).join(''):`<div class="cart-empty"><span>✳</span><h3>Your bag is a blank page.</h3><p>A good find is just around the corner.</p><button type="button" class="btn btn-outline" id="bagBrowse">Explore the shelves ↗</button></div>`;
     const enquiryOnly=bagNeedsVerification();
     const b=$('checkoutButton');b.disabled=stockRefreshing||!!cancelInFlight||checkoutInFlight||!bag.length||bagHasOverlappingUnits()||bag.some(sku=>bySku.get(sku)?.stockState==='unavailable')||(checkoutReady&&!enquiryOnly&&shippingMode==='live_carrier'&&!activeShippingQuote);
