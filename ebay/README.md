@@ -2,6 +2,12 @@
 
 Draft integration. No deployment, credentials, subscriptions or scheduled actions are included. Run from the repository root on Node 22+. Test with `node --test ebay/sync.test.mjs`. Use an isolated sandbox seller and dedicated test database first.
 
+## Verify the seller before connecting inventory
+
+Use the seller OAuth grant with commerce.identity.readonly and permission to read the account email. Set BF_EBAY_SELLER_EMAIL in the private runner environment for that mode. Keep real addresses and tokens out of source control. Run `node ebay/sync.mjs --check-seller` with BF_EBAY_MODE and the three eBay credentials. This only authenticates and reads the account. It requires no database access and never publishes. Missing or mismatched email stops the check.
+
+Verify the returned sellerId against the intended seller before saving it in private state. Keep that ID when changing an email on the same account. Never repoint existing state at a different seller. Every sync verifies both the email and saved ID before touching inventory.
+
 ## Prepare
 
 * Reserve the BFCA- prefix exclusively for this integration. Verify there are no prior offers or inventory items under these IDs. Use one seller and one runner per private state directory. The runner reads the local storefront JavaScript at each invocation, so update the checkout with each reviewed site release.
@@ -10,7 +16,7 @@ Draft integration. No deployment, credentials, subscriptions or scheduled action
 * Initialize sandbox.json in that directory once with the actual client ID, database URL and an ISO timestamp before the first offer. Back up state securely and never reset it to resolve failures.
 
 ```json
-{"client":"APP_ID","db":"https://PROJECT.supabase.co","since":"ISO_TIMESTAMP","offers":{},"pending":{},"blocked":[]}
+{"sellerId":"VERIFIED_ID","client":"APP_ID","db":"https://PROJECT.supabase.co","since":"ISO_TIMESTAMP","offers":{},"pending":{},"blocked":[]}
 ```
 
 ## Pilot
