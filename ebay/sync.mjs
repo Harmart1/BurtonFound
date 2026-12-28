@@ -1,3 +1,4 @@
+import {checkSeller} from './identity.mjs';
 import {readFileSync,writeFileSync,renameSync,mkdirSync,rmdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
@@ -122,27 +123,31 @@ export async function importSales(orders,state,units,disable,save){
 async function main(){
   const env=process.env;
   const live=env.BF_EBAY_MODE==='production';
-  if(live&&env.BF_APPROVED_SELLER_SYNC!=='YES')throw Error('Production approval required');
+  if(live&&!process.argv.includes('--check-seller')&&env.BF_APPROVED_SELLER_SYNC!=='YES')throw Error('Production approval required');
   if(!live&&env.BF_EBAY_MODE!=='sandbox')throw Error('Set BF_EBAY_MODE');
   const need=k=>{if(!env[k])throw Error('Missing '+k);return env[k]};
+  const host=live?'https://api.ebay.com':'https://api.sandbox.ebay.com';
+  const client=need('EBAY_CLIENT_ID');
+  const {access_token}=await request(host+'/identity/v1/oauth2/token',{method:'POST',headers:{
+    Authorization:'Basic '+Buffer.from(client+':'+need('EBAY_CLIENT_SECRET')).toString('base64')},
+    body:new URLSearchParams({grant_type:'refresh_token',refresh_token:need('EBAY_REFRESH_TOKEN')})});
+  const sellerId=await checkSeller({live,token:access_token,expectedEmail:need('BF_EBAY_SELLER_EMAIL'),request});
+  if(process.argv.includes('--check-seller')){
+    console.log(JSON.stringify({mode:env.BF_EBAY_MODE,sellerId,emailMatched:true}));return;
+  }
   const dir=resolve(need('BF_PRIVATE_DIR'));
   if(dir.startsWith(resolve('.')))throw Error('Use a private directory outside the repository');
   const file=dir+'/'+env.BF_EBAY_MODE+'.json';
   const rules=JSON.parse(readFileSync(dir+'/rules.json','utf8'));
-  const host=live?'https://api.ebay.com':'https://api.sandbox.ebay.com';
   const db=need('SUPABASE_URL');
   if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(db)||!live&&db!==need('BF_TEST_DATABASE'))throw Error('Verify database');
   const key=need('SUPABASE_SECRET_KEY');
   const rest=(path,method='GET',data)=>request(db+'/rest/v1/'+path,{method,headers:{apikey:key,
     ...(key.startsWith('sb_secret_')?{}:{Authorization:'Bearer '+key}),
     'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify(data)});
-  const client=need('EBAY_CLIENT_ID');
   const state=JSON.parse(readFileSync(file,'utf8'));
-  if(state.client!==client||state.db!==db)throw Error('Check state binding');
+  if(state.sellerId!==sellerId||state.client!==client||state.db!==db)throw Error('Check state binding');
   const save=()=>{writeFileSync(file+'.tmp',JSON.stringify(state,null,2),{mode:0o600});renameSync(file+'.tmp',file)};
-  const {access_token}=await request(host+'/identity/v1/oauth2/token',{method:'POST',headers:{
-    Authorization:'Basic '+Buffer.from(client+':'+need('EBAY_CLIENT_SECRET')).toString('base64')},
-    body:new URLSearchParams({grant_type:'refresh_token',refresh_token:need('EBAY_REFRESH_TOKEN')})});
   const api=(path,method='GET',data)=>request(host+'/sell/'+(path.startsWith('fulfillment/')?'':'inventory/v1/')+path,
     {method,headers:{Authorization:'Bearer '+access_token,'Content-Language':'en-CA','Content-Type':'application/json'},body:JSON.stringify(data)});
   const units=new Map();
@@ -194,7 +199,10 @@ async function main(){
     active:Object.values(state.offers).filter(o=>!o.stopped).length,blocked:state.blocked.length}));
 }
 if(process.argv[1]===resolve('ebay/sync.mjs')){
-  const lock=resolve(process.env.BF_PRIVATE_DIR||'.','ebay.lock');
-  mkdirSync(lock);
-  try{await main()}finally{rmdirSync(lock)}
+  if(process.argv.includes('--check-seller'))await main();
+  else{
+    const lock=resolve(process.env.BF_PRIVATE_DIR||'.','ebay.lock');
+    mkdirSync(lock);
+    try{await main()}finally{rmdirSync(lock)}
+  }
 }
