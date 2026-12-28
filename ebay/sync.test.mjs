@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {catalogue} from './catalogue.mjs';
+import {catalogue,reviewData} from './catalogue.mjs';
 import {eligible,importSales,reconcile} from './sync.mjs';
 const rows=catalogue();
 const units=new Map(rows.map(p=>[p.sku,p.units]));
-const rules=Object.fromEntries(rows.map(p=>[p.sku,{approved:true,condition:'USED_EXCELLENT',categoryId:'123',aspects:{},merchantLocationKey:'test',listingPolicies:{paymentPolicyId:'1',returnPolicyId:'2',fulfillmentPolicyId:'3'}}]));
+const rules=Object.fromEntries(rows.map(p=>[p.sku,{review:reviewData(p),approved:true,condition:'USED_EXCELLENT',categoryId:'123',aspects:{},merchantLocationKey:'test',listingPolicies:{paymentPolicyId:'1',returnPolicyId:'2',fulfillmentPolicyId:'3'}}]));
 const stock=new Map(rows.map(p=>[p.sku,{available:true,checkout_eligible:true,price_cents:1795}]));
 const selected=()=>eligible([...rows],stock,units,rules,new Set());
 test('all drafts have images and unique IDs',()=>{
@@ -83,4 +83,27 @@ test('a confirmed sold quantity blocks web stock before the order feed catches u
   opts.onSale=sku=>importSales([{lineItems:[{sku:'BFCA-'+sku}]}],opts.state,units,async()=>{},opts.save);
   await assert.rejects(reconcile(opts),/awaiting/);
   assert(opts.state.blocked.includes('CC-001'));
+});
+
+test('edited draft content and changed unit assignments invalidate approval',()=>{
+  const p=rows.find(x=>x.sku==='CC-001');
+  for(const edit of [{title:'New title'},{images:[]},{units:['OTHER']},{description:'Changed'}])
+    assert.equal(eligible([{...p,...edit}],stock,units,rules,new Set()).size,0);
+});
+test('ad drafts keep complete suffixes and avoid duplicate years',()=>{
+  for(const p of rows.filter(p=>!p.bundle&&p.label!=='Old Hollywood')){
+    assert(p.title.endsWith(' Magazine Ad'));
+    assert(!/Advertisement Magazine Ad/i.test(p.title));
+    assert(!/^(\d{4}) \1 /.test(p.title));
+  }
+});
+
+test('hold duplicate titles and related sets until independent physical review',()=>{
+  for(const sku of ['VA-004','VA-062']){
+    assert(!selected().has(sku));
+    const approved={[sku]:{...rules[sku],copiesConfirmed:true}};
+    assert(eligible(rows,stock,units,approved,new Set()).has(sku));
+    for(const p of rows.filter(x=>x.bundle&&x.units.includes(sku)))
+      assert(!eligible(rows,stock,units,{[p.sku]:rules[p.sku]},new Set()).has(p.sku));
+  }
 });
