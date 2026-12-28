@@ -2,7 +2,7 @@ import {checkSeller} from './identity.mjs';
 import {readFileSync,writeFileSync,renameSync,mkdirSync,rmdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
-import {catalogue} from './catalogue.mjs';
+import {catalogue,reviewData,reviewQueue} from './catalogue.mjs';
 
 export function listing(p,rule,cents){
   if(!rule.categoryId||!rule.condition||!rule.aspects||!rule.merchantLocationKey||
@@ -20,11 +20,15 @@ export function listing(p,rule,cents){
 }
 export function eligible(rows,stock,units,rules,blocked){
   const out=new Map(), used=new Set();
-  for(const p of rows.sort((a,b)=>Number(a.bundle)-Number(b.bundle))){
+  for(const p of reviewQueue(rows).sort((a,b)=>Number(a.bundle)-Number(b.bundle))){
     const s=stock.get(p.sku),ids=units.get(p.sku);
     if(!Object.hasOwn(rules,p.sku)||rules[p.sku].approved!==true||blocked.has(p.sku)||
        !s?.available||s.available!==true||s.checkout_eligible!==true||!ids?.length||
        ids.some(id=>used.has(id)))continue;
+    // Changed descriptions, photos and set contents require fresh approval.
+    if(p.verifyCopies&&rules[p.sku].copiesConfirmed!==true)continue;
+    const reviewed=rules[p.sku].review;
+    if(!reviewed||JSON.stringify(reviewData(reviewed))!==JSON.stringify(reviewData(p)))continue;
     const data=listing(p,rules[p.sku],s.price_cents);
     ids.forEach(id=>used.add(id));
     out.set(p.sku,data);

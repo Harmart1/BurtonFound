@@ -21,7 +21,7 @@ export function catalogue(){
   if(!rows.length||new Set(rows.map(p=>p.sku)).size!==rows.length) throw Error('Check catalogue IDs');
   return rows.map(p=>{
     const label={'coca-cola':'Coca-Cola',hollywood:'Old Hollywood',automobiles:'Automobile'}[p.collection]||p.category;
-    const title=[p.year, p.title.toLowerCase().includes(label.toLowerCase())?'':label,p.title,p.type==='bundle'?'Set':p.collection==='hollywood'?'':'Magazine Ad'].filter(Boolean).join(' ').slice(0,80).trim();
+    const title=draftTitle(p,label);
     const description=[p.edition,p.cmsLongDescription||p.shortDescription,p.memberDetails?.map(m=>m.title).join(' • '),p.condition,p.conditionNotes,p.authenticityNote].filter(Boolean).join('\n\n');
     const images=[...new Set([p.image,...p.images||[],...p.memberDetails?.map(m=>m.image)||[]].filter(Boolean))].map(path=>{
       const u=new URL(path,'https://burtonandfound.ca/');
@@ -30,4 +30,39 @@ export function catalogue(){
     });
     return {sku:p.sku,title,description,images,label,price:p.price,bundle:p.type==='bundle',units:[...p.catalogIds]};
   });
+}
+
+export function draftTitle(p,label){
+  const set=p.type==='bundle';
+  const ad=!set&&p.collection!=='hollywood';
+  let subject=p.title.trim().replace(/\s+/g,' ');
+  if(ad)subject=subject.replace(/\s+(?:magazine ad|advertisement)$/i,'');
+  if(set)subject=subject.replace(/\s+set$/i,'');
+  const year=p.year&& !subject.startsWith(String(p.year))?p.year:'';
+  const category=(ad&&p.collection==='automobiles')||subject.toLowerCase().includes(label.toLowerCase())?'':label;
+  const suffix=set?' Set':ad?' Magazine Ad':'';
+  let text=[year,category,subject].filter(Boolean).join(' ');
+  if(text.length+suffix.length>80){
+    text=text.slice(0,81-suffix.length).replace(/\s+\S*$/,'').replace(/[ ·—,:-]+$/,'');
+  }
+  if(!text||text.length+suffix.length>80)throw Error('Review title '+p.sku);
+  return text+suffix;
+}
+
+export function reviewData({title,images,description,units}){
+  return {title,images,description,units};
+}
+
+export function reviewQueue(rows){
+  const seen=new Set(),duplicates=new Set();
+  for(const p of rows){
+    const key=p.title.toLowerCase();
+    if(seen.has(key))duplicates.add(key);
+    seen.add(key);
+  }
+  const flagged=new Set(rows.filter(p=>duplicates.has(p.title.toLowerCase())).flatMap(p=>p.units));
+  return rows.map(p=>({...p,
+    conflicts:rows.filter(q=>q.sku!==p.sku&&p.units.some(id=>q.units.includes(id))).map(q=>q.sku),
+    verifyCopies:p.units.some(id=>flagged.has(id))
+  }));
 }
